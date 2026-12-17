@@ -3,6 +3,8 @@ import type { CustomObjectField } from './freshdesk/typesCustomObjects';
 
 type PrefillField = FreshdeskField | CustomObjectField;
 
+export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const SUPPORTED_FRESHDESK_TEXT_TYPES = new Set([
   'default_requester',
   'default_company',
@@ -26,6 +28,14 @@ const SUPPORTED_CUSTOM_OBJECT_SELECT_TYPES = new Set([
 
 function isFreshdeskField(field: PrefillField): field is FreshdeskField {
   return 'label_for_customers' in field;
+}
+
+export function isValidEmail(value: string): boolean {
+  return EMAIL_PATTERN.test(value);
+}
+
+function isEmailPrefillField(field: PrefillField): boolean {
+  return isFreshdeskField(field) && field.type === 'default_requester';
 }
 
 function isSupportedTextField(field: PrefillField): boolean {
@@ -56,6 +66,10 @@ function shouldApplyPrefillFieldValue(
   field: PrefillField,
   value: string,
 ): boolean {
+  if (isEmailPrefillField(field)) {
+    return isValidEmail(value);
+  }
+
   if (isSupportedTextField(field)) {
     return true;
   }
@@ -94,6 +108,73 @@ export interface FormPrefillResult {
   prefillValues: Record<string, string>;
   skippedFieldNames: string[];
 }
+
+type SimplePrefillValidator = (value: string) => boolean;
+
+export function getSimplePrefillResultFromSearch(
+  fieldNames: readonly string[],
+  search: string,
+  validators: Record<string, SimplePrefillValidator> = {},
+): FormPrefillResult {
+  const params = new URLSearchParams(search);
+  const allowedFieldNames = new Set(fieldNames);
+  const prefillValues: Record<string, string> = {};
+  const skippedFieldNames = new Set<string>();
+
+  for (const [name, rawValue] of params.entries()) {
+    const trimmedValue = rawValue.trim();
+
+    if (trimmedValue === '' || !allowedFieldNames.has(name)) {
+      continue;
+    }
+
+    const validator = validators[name];
+
+    if (!validator || validator(trimmedValue)) {
+      prefillValues[name] = trimmedValue;
+      skippedFieldNames.delete(name);
+      continue;
+    }
+
+    delete prefillValues[name];
+    skippedFieldNames.add(name);
+  }
+
+  return {
+    prefillValues,
+    skippedFieldNames: Array.from(skippedFieldNames),
+  };
+}
+
+export interface PrefillFieldSummary {
+  name: string;
+  label: string;
+  status: 'applied' | 'skipped';
+}
+
+export interface PrefillAlertState {
+  variant: 'info' | 'warning';
+  heading: string;
+  text: string;
+}
+
+const APPLIED_PREFILL_NOTICE: PrefillAlertState = {
+  variant: 'info',
+  heading: 'Some of your fields were prefilled',
+  text: 'Please review the fields below, confirm the prefilled values, and complete any remaining required fields before submitting.',
+};
+
+const SKIPPED_PREFILL_NOTICE: PrefillAlertState = {
+  variant: 'warning',
+  heading: 'Some prefilled values could not be applied',
+  text: 'Please review the fields below and enter any missing information before submitting.',
+};
+
+const MIXED_PREFILL_NOTICE: PrefillAlertState = {
+  variant: 'warning',
+  heading: 'Some fields were prefilled, and some values could not be applied',
+  text: 'Please review the fields below, confirm the prefilled values, and complete any missing information before submitting.',
+};
 
 export function getFormPrefillResultFromSearch(
   fields: PrefillField[],
@@ -151,6 +232,51 @@ export function getSkippedFormPrefillFieldNamesFromSearch(
   search: string,
 ): string[] {
   return getFormPrefillResultFromSearch(fields, search).skippedFieldNames;
+}
+
+export function getPrefillFieldSummaries(
+  fields: PrefillField[],
+  prefillValues: Record<string, string>,
+  skippedFieldNames: Iterable<string>,
+): PrefillFieldSummary[] {
+  const skippedFieldNameSet = new Set(skippedFieldNames);
+
+  return fields
+    .filter(
+      (field) =>
+        field.name in prefillValues || skippedFieldNameSet.has(field.name),
+    )
+    .map((field) => ({
+      name: field.name,
+      label:
+        'label_for_customers' in field
+          ? field.label_for_customers
+          : field.label,
+      status: field.name in prefillValues ? 'applied' : 'skipped',
+    }));
+}
+
+export function getPrefillAlertState(
+  prefillFields: PrefillFieldSummary[],
+): PrefillAlertState | null {
+  if (prefillFields.length === 0) {
+    return null;
+  }
+
+  const hasAppliedPrefillFields = prefillFields.some(
+    (field) => field.status === 'applied',
+  );
+  const hasSkippedPrefillFields = prefillFields.some(
+    (field) => field.status === 'skipped',
+  );
+
+  if (hasAppliedPrefillFields && hasSkippedPrefillFields) {
+    return MIXED_PREFILL_NOTICE;
+  }
+
+  return hasAppliedPrefillFields
+    ? APPLIED_PREFILL_NOTICE
+    : SKIPPED_PREFILL_NOTICE;
 }
 
 export function clearPrefillUrl() {

@@ -259,7 +259,8 @@ test('writes YAML title and URL with safe escaping and a title fallback', () => 
   }
 });
 
-test('exports form YAML in place with page URL and no form UI or submitted values', () => {
+test('exports form YAML with title first, page URL and no form UI or submitted values', () => {
+  const title = 'Get Help Form';
   const fields = [
     {
       name: 'email',
@@ -288,12 +289,44 @@ test('exports form YAML in place with page URL and no form UI or submitted value
     );
     const block = result.match(/```form\n([\s\S]*?)```/);
     assert.ok(block);
-    assert.deepEqual(load(block[1]), { url, fields });
+    assert.deepEqual(load(block[1]), { title, url, fields });
+    assert.match(block[1], /^title: /);
     assert.match(
       result,
       /Instructions[\s\S]*## Get Help Form[\s\S]*```form[\s\S]*After form/,
     );
     assert.doesNotMatch(result, /private@example.org|Submit|Form metadata/);
+  }
+});
+
+test('links only the cloud credits form to its preceding heading ID', () => {
+  const pageUrl = 'https://example.org/help/costs/';
+  for (const id of [
+    'cloud-credit-request-form',
+    'updated-cloud-credits-section',
+    '',
+  ]) {
+    const result = convertPage(
+      page(`<h1 id="costs">Costs</h1>
+        <h2 id="${id}">Cloud Credit Request Form</h2>
+        <p>Application guidance</p>
+        <astro-island><form data-analytics-form="Usage Costs/Cloud Credits" data-markdown-form='{"fields":[]}'></form></astro-island>
+        <h2 id="newsletter">Newsletter</h2>
+        <form data-markdown-form='{"fields":[]}'></form>`),
+      { url: pageUrl },
+    );
+    const forms = [...result.matchAll(/```form\n([\s\S]*?)```/g)].map((block) =>
+      load(block[1]),
+    );
+    assert.deepEqual(forms, [
+      {
+        title: 'Cloud Credit Request Form',
+        url: id ? `${pageUrl}#${id}` : pageUrl,
+        fields: [],
+      },
+      { title: 'Newsletter', url: pageUrl, fields: [] },
+    ]);
+    assert.equal(load(result.match(/^---\n([\s\S]*?)\n---\n/)[1]).url, pageUrl);
   }
 });
 
@@ -318,12 +351,85 @@ test('places optional consent documentation after fields without changing the sc
     );
     const block = result.match(/```form\n([\s\S]*?)```/);
     assert.ok(block);
-    assert.deepEqual(load(block[1]), { url, fields });
+    assert.deepEqual(load(block[1]), { title: 'Example', url, fields });
     if (formNote) {
       assert.ok(result.indexOf(note) > result.indexOf(block[0]));
       assert.ok(result.indexOf(note) < result.indexOf('After form'));
     } else {
       assert.ok(!result.includes(note));
     }
+  }
+});
+
+test('derives each form title from its preceding heading across island wrappers', () => {
+  const form = `<astro-island><form data-markdown-form='{"fields":[]}'><h3>Internal UI heading</h3></form></astro-island>`;
+  const result = convertPage(
+    page(`<h1>Help</h1>
+      <section><h2>Get <em>Help</em>: Form</h2><p>Instructions</p>${form}</section>
+      <section><div><h2>Never miss an update</h2></div>
+        <nav><h3>Navigation</h3></nav><h3 aria-hidden="true">Hidden</h3>${form}
+      </section>`),
+    { url },
+  );
+  const blocks = [...result.matchAll(/```form\n([\s\S]*?)```/g)];
+  assert.deepEqual(
+    blocks.map((block) => load(block[1]).title),
+    ['Get Help: Form', 'Never miss an update'],
+  );
+  for (const block of blocks) assert.match(block[1], /^title: /);
+});
+
+test('uses the website heading regardless of any title in form metadata', () => {
+  for (const title of ['Freshdesk: Help', null, undefined, '  ']) {
+    const metadata = JSON.stringify({ title, fields: [] }).replace(
+      /"/g,
+      '&quot;',
+    );
+    const result = convertPage(
+      page(
+        `<h2>Page heading</h2><form data-markdown-form="${metadata}"></form>`,
+      ),
+      { url },
+    );
+    const block = result.match(/```form\n([\s\S]*?)```/);
+    assert.ok(block);
+    assert.match(block[1], /^title: /);
+    assert.equal(load(block[1]).title, 'Page heading');
+  }
+});
+
+test('exports HTML-linked descriptions before removing form content', () => {
+  const result = convertPage(
+    page(`<h2>Get Help Form</h2>
+      <p id="intro">Help with <strong>BDC</strong>: access.</p>
+      <form aria-describedby="intro missing detail" data-markdown-form='{"fields":[]}'>
+        <p id="detail" class="usa-sr-only">Describe your
+ issue.</p>
+        <p>Generic form instructions</p><input value="private value">
+      </form>`),
+    { url },
+  );
+  const block = result.match(/```form\n([\s\S]*?)```/);
+  assert.ok(block);
+  assert.deepEqual(load(block[1]), {
+    title: 'Get Help Form',
+    description: 'Help with BDC: access. Describe your issue.',
+    url,
+    fields: [],
+  });
+  assert.match(block[1], /^title: [^\n]+\ndescription: /);
+  assert.doesNotMatch(block[1], /Generic form instructions|private value/);
+});
+
+test('omits descriptions when HTML has no usable linked description', () => {
+  for (const describedBy of ['', 'missing', 'empty']) {
+    const result = convertPage(
+      page(`<h2>Signup</h2><p id="empty">  </p>
+        <form aria-describedby="${describedBy}" data-markdown-form='{"fields":[]}'></form>`),
+      { url },
+    );
+    const block = result.match(/```form\n([\s\S]*?)```/);
+    assert.ok(block);
+    assert.equal(Object.hasOwn(load(block[1]), 'description'), false);
   }
 });

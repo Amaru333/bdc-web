@@ -1,7 +1,12 @@
 import Button from '@bdc/ui-react/button/Button';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FieldError } from 'react-hook-form';
 import { useForm } from 'react-hook-form';
+import {
+  EMAIL_PATTERN,
+  getSimplePrefillResultFromSearch,
+  isValidEmail,
+} from '../../../../util/formPrefill';
 import { getRecaptchaToken } from '../../../../util/recaptcha/getRecaptchaToken';
 import TextField from '../../fields/TextField';
 import { emailSignupFields } from '../../markdownExport';
@@ -18,6 +23,39 @@ interface Props {
 
 type FormStatus = 'idle' | 'submitting' | 'success' | 'warning' | 'error';
 
+const INVALID_EMAIL_PREFILL_MESSAGE =
+  'The email address from the link could not be prefilled. Please enter one manually.';
+
+const EMAIL_SIGNUP_PREFILL_FIELDS = ['name', 'email'];
+
+interface EmailSignupPrefillResult {
+  prefillValues: Record<string, string>;
+  hasInvalidEmailPrefill: boolean;
+}
+
+export function getEmailSignupPrefillResultFromSearch(
+  search: string,
+): EmailSignupPrefillResult {
+  const { prefillValues, skippedFieldNames } = getSimplePrefillResultFromSearch(
+    EMAIL_SIGNUP_PREFILL_FIELDS,
+    search,
+    {
+      email: isValidEmail,
+    },
+  );
+
+  return {
+    prefillValues,
+    hasInvalidEmailPrefill: skippedFieldNames.includes('email'),
+  };
+}
+
+export function getEmailSignupPrefillValuesFromSearch(
+  search: string,
+): Record<string, string> {
+  return getEmailSignupPrefillResultFromSearch(search).prefillValues;
+}
+
 export default function EmailSignupForm({
   submitUrl,
   recaptchaSiteKey,
@@ -27,9 +65,11 @@ export default function EmailSignupForm({
   alreadyExistsMessage,
 }: Props) {
   const [status, setStatus] = useState<FormStatus>('idle');
+  const [prefillWarning, setPrefillWarning] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const confirmationRef = useRef<HTMLOutputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
+  const hasAppliedPrefillRef = useRef(false);
   const nameId = useId();
   const emailId = useId();
   const defaultErrorMessage = formMessages.emailSignup.submitError;
@@ -47,6 +87,27 @@ export default function EmailSignupForm({
     mode: 'onSubmit',
     reValidateMode: 'onChange',
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || hasAppliedPrefillRef.current) {
+      return;
+    }
+
+    hasAppliedPrefillRef.current = true;
+
+    const { prefillValues, hasInvalidEmailPrefill } =
+      getEmailSignupPrefillResultFromSearch(window.location.search);
+
+    if (hasInvalidEmailPrefill) {
+      setPrefillWarning(INVALID_EMAIL_PREFILL_MESSAGE);
+    }
+
+    if (Object.keys(prefillValues).length === 0) {
+      return;
+    }
+
+    reset(prefillValues);
+  }, [reset]);
 
   const getDisplayErrorMessage = (message?: unknown) => {
     if (errorMessage) {
@@ -67,6 +128,7 @@ export default function EmailSignupForm({
     }
 
     setStatus('submitting');
+    setPrefillWarning(null);
     setSubmitError(null);
 
     const name = String(values.name ?? '').trim();
@@ -161,6 +223,17 @@ export default function EmailSignupForm({
         Subscribe to receive monthly BDC newsletters and other announcements.
       </p>
 
+      {prefillWarning && (
+        <div
+          className="usa-alert usa-alert--warning margin-bottom-2"
+          role="alert"
+        >
+          <div className="usa-alert__body">
+            <p className="usa-alert__text">{prefillWarning}</p>
+          </div>
+        </div>
+      )}
+
       {(status === 'error' || status === 'warning') && submitError && (
         <div
           ref={errorRef}
@@ -202,7 +275,7 @@ export default function EmailSignupForm({
               register={register('email', {
                 required: fieldErrors.email.required,
                 pattern: {
-                  value: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+                  value: EMAIL_PATTERN,
                   message: fieldErrors.email.pattern,
                 },
               })}

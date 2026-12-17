@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   clearPrefillUrl,
+  EMAIL_PATTERN,
   getDynamicSectionSelectionsFromPrefill,
   getFormPrefillResultFromSearch,
   getFormPrefillValuesFromSearch,
+  getPrefillAlertState,
+  getPrefillFieldSummaries,
+  getSimplePrefillResultFromSearch,
   getSkippedFormPrefillFieldNamesFromSearch,
+  isValidEmail,
 } from './formPrefill';
 import type { FreshdeskField } from './freshdesk/types';
 import type { CustomObjectField } from './freshdesk/typesCustomObjects';
@@ -38,6 +43,8 @@ const makeCustomObjectField = (
   choices: [],
   ...overrides,
 });
+
+const simplePrefillFields = ['name', 'email'];
 
 describe('getFormPrefillValuesFromSearch', () => {
   it('returns supported Freshdesk text and select values keyed by field name', () => {
@@ -153,6 +160,88 @@ describe('getFormPrefillValuesFromSearch', () => {
       research_area: 'Genomics',
       abstract: 'Longer summary',
     });
+  });
+
+  it('accepts valid Freshdesk requester email prefill', () => {
+    const fields = [
+      makeFreshdeskField({ name: 'requester', type: 'default_requester' }),
+    ];
+
+    expect(
+      getFormPrefillValuesFromSearch(fields, '?requester=user@example.com'),
+    ).toEqual({
+      requester: 'user@example.com',
+    });
+  });
+
+  it('skips invalid Freshdesk requester email prefill', () => {
+    const fields = [
+      makeFreshdeskField({ name: 'requester', type: 'default_requester' }),
+    ];
+
+    expect(
+      getFormPrefillValuesFromSearch(fields, '?requester=not-an-email'),
+    ).toEqual({});
+  });
+});
+
+describe('getSimplePrefillResultFromSearch', () => {
+  it('returns trimmed known values and ignores unknown params', () => {
+    const result = getSimplePrefillResultFromSearch(
+      simplePrefillFields,
+      '?name=%20Jane%20Doe%20&email=jane@example.com&unknown=value',
+    );
+
+    expect(result).toEqual({
+      prefillValues: {
+        name: 'Jane Doe',
+        email: 'jane@example.com',
+      },
+      skippedFieldNames: [],
+    });
+  });
+
+  it('supports caller-provided validators and last-value-wins behavior', () => {
+    const result = getSimplePrefillResultFromSearch(
+      simplePrefillFields,
+      '?name=Jane%20Doe&email=not-an-email&email=jane@example.com',
+      {
+        email: isValidEmail,
+      },
+    );
+
+    expect(result).toEqual({
+      prefillValues: {
+        name: 'Jane Doe',
+        email: 'jane@example.com',
+      },
+      skippedFieldNames: [],
+    });
+  });
+
+  it('reports skipped values when caller-provided validation fails', () => {
+    expect(
+      getSimplePrefillResultFromSearch(
+        simplePrefillFields,
+        '?name=Jane%20Doe&email=not-an-email',
+        {
+          email: isValidEmail,
+        },
+      ),
+    ).toEqual({
+      prefillValues: {
+        name: 'Jane Doe',
+      },
+      skippedFieldNames: ['email'],
+    });
+  });
+});
+
+describe('isValidEmail', () => {
+  it('matches the shared email prefill pattern', () => {
+    expect(isValidEmail('jane@example.com')).toBe(true);
+    expect(isValidEmail('not-an-email')).toBe(false);
+    expect(EMAIL_PATTERN.test('jane@example.com')).toBe(true);
   });
 });
 
@@ -289,6 +378,94 @@ describe('getSkippedFormPrefillFieldNamesFromSearch', () => {
     );
 
     expect(skippedFieldNames).toEqual(['cf_requested_count']);
+  });
+});
+
+describe('getPrefillFieldSummaries', () => {
+  it('returns customer-facing labels and statuses in form order', () => {
+    const fields = [
+      makeFreshdeskField({ name: 'ticket_type', label_for_customers: 'Type' }),
+      makeFreshdeskField({
+        name: 'cf_subject',
+        label_for_customers: 'Subject',
+      }),
+    ];
+
+    const summaries = getPrefillFieldSummaries(
+      fields,
+      { cf_subject: 'Need help' },
+      ['ticket_type', 'unknown'],
+    );
+
+    expect(summaries).toEqual([
+      { name: 'ticket_type', label: 'Type', status: 'skipped' },
+      { name: 'cf_subject', label: 'Subject', status: 'applied' },
+    ]);
+  });
+
+  it('uses custom object field labels and deduplicates repeated names', () => {
+    const fields = [
+      makeCustomObjectField({ name: 'title', label: 'Publication Title' }),
+      makeCustomObjectField({
+        name: 'research_area',
+        label: 'Research Area',
+      }),
+    ];
+
+    const summaries = getPrefillFieldSummaries(
+      fields,
+      { title: 'Publication title' },
+      ['research_area', 'research_area'],
+    );
+
+    expect(summaries).toEqual([
+      { name: 'title', label: 'Publication Title', status: 'applied' },
+      { name: 'research_area', label: 'Research Area', status: 'skipped' },
+    ]);
+  });
+});
+
+describe('getPrefillAlertState', () => {
+  it('returns an info alert when all prefill fields were applied', () => {
+    expect(
+      getPrefillAlertState([
+        { name: 'cf_subject', label: 'Subject', status: 'applied' },
+      ]),
+    ).toEqual({
+      variant: 'info',
+      heading: 'Some of your fields were prefilled',
+      text: 'Please review the fields below, confirm the prefilled values, and complete any remaining required fields before submitting.',
+    });
+  });
+
+  it('returns a warning alert when all prefill fields were skipped', () => {
+    expect(
+      getPrefillAlertState([
+        { name: 'ticket_type', label: 'Type', status: 'skipped' },
+      ]),
+    ).toEqual({
+      variant: 'warning',
+      heading: 'Some prefilled values could not be applied',
+      text: 'Please review the fields below and enter any missing information before submitting.',
+    });
+  });
+
+  it('returns a mixed warning alert when some fields were applied and some skipped', () => {
+    expect(
+      getPrefillAlertState([
+        { name: 'cf_subject', label: 'Subject', status: 'applied' },
+        { name: 'ticket_type', label: 'Type', status: 'skipped' },
+      ]),
+    ).toEqual({
+      variant: 'warning',
+      heading:
+        'Some fields were prefilled, and some values could not be applied',
+      text: 'Please review the fields below, confirm the prefilled values, and complete any missing information before submitting.',
+    });
+  });
+
+  it('returns null when there are no prefill fields to report', () => {
+    expect(getPrefillAlertState([])).toBeNull();
   });
 });
 

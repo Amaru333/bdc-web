@@ -100,6 +100,18 @@ export function convertPage(html, { url, collections = {} }) {
     }
     expandCollections(document, main, collections);
     for (const form of main.querySelectorAll('[data-markdown-form]')) {
+      const description = (form.getAttribute('aria-describedby') || '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent || '')
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const metadata = JSON.parse(form.getAttribute('data-markdown-form'));
+      form.setAttribute(
+        'data-markdown-form',
+        JSON.stringify({ ...metadata, description: description || undefined }),
+      );
       form.replaceChildren(document.createTextNode('Form metadata'));
     }
     main
@@ -130,6 +142,37 @@ export function convertPage(html, { url, collections = {} }) {
         }
       }
     }
+    let formTitle = document.title.trim() || 'Untitled';
+    let formHeadingId = '';
+    for (const element of main.querySelectorAll(
+      'h1, h2, h3, h4, h5, h6, [data-markdown-form]',
+    )) {
+      if (element.hasAttribute('data-markdown-form')) {
+        const metadata = JSON.parse(element.getAttribute('data-markdown-form'));
+        const formUrl = new URL(url);
+        if (
+          element.getAttribute('data-analytics-form') ===
+            'Usage Costs/Cloud Credits' &&
+          formHeadingId
+        ) {
+          formUrl.hash = formHeadingId;
+        }
+        element.setAttribute(
+          'data-markdown-form',
+          JSON.stringify({
+            ...metadata,
+            title: formTitle,
+            url: formUrl.href,
+          }),
+        );
+      } else {
+        const heading = element.textContent.replace(/\s+/g, ' ').trim();
+        if (heading) {
+          formTitle = heading;
+          formHeadingId = element.id;
+        }
+      }
+    }
     const converter = new TurndownService({
       headingStyle: 'atx',
       bulletListMarker: '-',
@@ -141,10 +184,17 @@ export function convertPage(html, { url, collections = {} }) {
     converter.addRule('formMetadata', {
       filter: (node) => node.hasAttribute?.('data-markdown-form'),
       replacement: (_content, node) => {
-        const { fields, note } = JSON.parse(
-          node.getAttribute('data-markdown-form'),
+        const {
+          title,
+          description,
+          url: formUrl,
+          fields,
+          note,
+        } = JSON.parse(node.getAttribute('data-markdown-form'));
+        const yaml = dump(
+          { title, description, url: formUrl, fields },
+          { lineWidth: -1, noRefs: true },
         );
-        const yaml = dump({ url, fields }, { lineWidth: -1, noRefs: true });
         const fence = '`'.repeat(
           Math.max(
             3,
