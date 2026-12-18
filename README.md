@@ -64,7 +64,7 @@ npm run preview -w @bdc/site
 
 ### apps/docs
 
-Documentation site. Built with Astro + [Starlight](https://starlight.astro.build/).
+Documentation site. Built with Astro + [Starlight](https://starlight.astro.build/)!!
 
 Run local development server:
 
