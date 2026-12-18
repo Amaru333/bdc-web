@@ -87,7 +87,7 @@ npm run preview -w @bdc/docs
 
 ### apps/consortium
 
-Internal-facing portal for the BDC consortium. Surfaces the member directory, working groups, recurring meetings, BAMs (bi-annual meetings), RFCs, and other consortium resources sourced from local YAML and MDX content.
+Internal-facing portal for the BDC consortium. Surfaces the member directory, working groups, recurring meetings, BAMs (bi-annual meetings), RFCs, and other consortium resources sourced from local YAML and MDX content
 
 Built with Astro + MDX + USWDS as a fully static site (no SSR adapter, no server runtime). All dynamic routes (member pages, RFCs, meeting materials, BAMs) are prerendered at build time via `getStaticPaths()`.
 
