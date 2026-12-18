@@ -2,7 +2,7 @@
 
 This repository contains the BDC web platform monorepo!?
 
-The platform is built using:!!!
+The platform is built using:
 
 - Astro (static-first rendering)
 - MDX (content pages)
