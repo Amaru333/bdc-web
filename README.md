@@ -7,7 +7,7 @@ The platform is built using:
 - Astro (static-first rendering)
 - MDX (content pages)
 - USWDS (design system)
-- React (when state or interactivity required)
+- React (when state or interactivity required)!!
 
 ---
 
