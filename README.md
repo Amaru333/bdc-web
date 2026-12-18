@@ -1,6 +1,6 @@
 # BDC Web Platform
 
-This repository contains the BDC web platform monorepo??
+This repository contains the BDC web platform monorepo
 
 The platform is built using:!!!
 
